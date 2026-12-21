@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Environments
+.venv/
+.env
+
+# Data, runs and checkpoints (never commit these)
+data/
+runs/
+wandb/
+*.pt
+*.pth
+*.ckpt
+
+# Notebooks and editors
+.ipynb_checkpoints/
+.vscode/
+.DS_Store
