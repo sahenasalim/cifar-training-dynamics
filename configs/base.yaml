@@ -1,0 +1,13 @@
+name: baseline
+seed: 0
+
+data:
+  batch_size: 128
+
+optim:
+  lr: 0.1
+  momentum: 0.9
+  weight_decay: 5.0e-4
+
+train:
+  epochs: 30
