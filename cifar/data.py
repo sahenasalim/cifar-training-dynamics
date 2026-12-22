@@ -1,11 +1,17 @@
-"""CIFAR-10 data: a fixed validation split, nested training subsets and augmentation levels."""
+"""CIFAR-10 data: a fixed validation split, nested training subsets, augmentation levels and loaders."""
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
+import torch
 from PIL import Image
-from torch.utils.data import Dataset
+from torch.utils.data import DataLoader, Dataset, Subset
+from torchvision import datasets
 from torchvision import transforms as T
+
+from trainkit.config import DataConfig
 
 
 def stratified_split(
@@ -95,3 +101,64 @@ class SyntheticImages(Dataset):
         if self.transform is not None:
             img = self.transform(img)
         return img, self.targets[i]
+
+
+def make_dataset(cfg: DataConfig, train: bool, transform):
+    """The raw dataset for one split: CIFAR-10 (downloaded on first use) or synthetic."""
+    if cfg.dataset == "cifar10":
+        return datasets.CIFAR10(cfg.root, train=train, download=True, transform=transform)
+    if cfg.dataset == "synthetic":
+        return SyntheticImages(n=1024 if train else 256, seed=0 if train else 1, transform=transform)
+    raise ValueError(f"unknown dataset {cfg.dataset!r}")
+
+
+class CifarData:
+    """Train, validation and test loaders built from a DataConfig.
+
+    Validation images are held out from the official training set with
+    `stratified_split`; the official test set is only used for final evaluation.
+    """
+
+    def __init__(self, cfg: DataConfig, pin_memory: bool = False):
+        self.cfg = cfg
+        self.pin_memory = pin_memory
+
+        train_full = make_dataset(cfg, train=True, transform=build_transform(cfg.augment, train=True))
+        # Same images, evaluation transform. copy.copy shares the image array instead of loading it twice.
+        train_plain = copy.copy(train_full)
+        train_plain.transform = build_transform(cfg.augment, train=False)
+
+        labels = np.asarray(train_full.targets)
+        val_size = min(cfg.val_size, len(labels) // 5)  # keeps the small synthetic set usable
+        train_idx, val_idx = stratified_split(labels, val_size, cfg.train_fraction, cfg.data_seed)
+        self.train_set = Subset(train_full, train_idx.tolist())
+        self.val_set = Subset(train_plain, val_idx.tolist())
+        self.test_set = make_dataset(cfg, train=False, transform=build_transform(cfg.augment, train=False))
+
+        # Controls the shuffle order and each worker's augmentation seed; reseeded every epoch.
+        self.generator = torch.Generator()
+        self.generator.manual_seed(cfg.data_seed)
+
+    def set_epoch_seed(self, seed: int) -> None:
+        """Call at the start of every epoch so shuffling and augmentation are reproducible."""
+        self.generator.manual_seed(seed)
+
+    def _loader(self, dataset, batch_size: int, train: bool) -> DataLoader:
+        return DataLoader(
+            dataset,
+            batch_size=batch_size,
+            shuffle=train,
+            drop_last=train,  # a tiny last batch gives noisy BatchNorm statistics
+            num_workers=self.cfg.num_workers,
+            pin_memory=self.pin_memory,
+            generator=self.generator if train else None,
+        )
+
+    def train_loader(self) -> DataLoader:
+        return self._loader(self.train_set, self.cfg.batch_size, train=True)
+
+    def val_loader(self) -> DataLoader:
+        return self._loader(self.val_set, self.cfg.eval_batch_size, train=False)
+
+    def test_loader(self) -> DataLoader:
+        return self._loader(self.test_set, self.cfg.eval_batch_size, train=False)
