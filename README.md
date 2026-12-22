@@ -1,5 +1,7 @@
 # cifar-training-dynamics
 
+[![CI](https://github.com/sahenasalim/cifar-training-dynamics/actions/workflows/ci.yml/badge.svg)](https://github.com/sahenasalim/cifar-training-dynamics/actions/workflows/ci.yml)
+
 A controlled study of how optimization and regularization choices interact
 with training-set size and model architecture, on CIFAR-10 — built on a
 small, reusable PyTorch training template.
