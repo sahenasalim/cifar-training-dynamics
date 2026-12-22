@@ -25,6 +25,7 @@ class DataConfig:
     dataset: str = "cifar10"
     root: str = "data"  # where the dataset is downloaded
     val_size: int = 5000  # images held out from training for validation
+    train_fraction: float = 1.0  # use this fraction of the training images (nested subsets)
     batch_size: int = 128
     num_workers: int = 2
     data_seed: int = 0  # fixes the validation split, separately from the run seed
