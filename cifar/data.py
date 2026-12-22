@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import numpy as np
+from PIL import Image
+from torch.utils.data import Dataset
 from torchvision import transforms as T
 
 
@@ -61,3 +63,35 @@ def build_transform(augment: str, train: bool) -> T.Compose:
     return T.Compose(
         crop_flip + [T.RandAugment(num_ops=2, magnitude=9)] + to_tensor + [T.RandomErasing(p=0.25)]
     )
+
+
+class SyntheticImages(Dataset):
+    """A tiny, learnable stand-in for CIFAR-10, used by tests and CI.
+
+    It has the same interface as torchvision's CIFAR10 (uint8 ``data`` of shape
+    (N, 32, 32, 3), a list of int ``targets``, and an optional ``transform``), so
+    the rest of the code can't tell them apart. Each class has a fixed blocky
+    colour pattern; every image is its class pattern plus Gaussian noise, so a
+    model can learn it in a few steps.
+    """
+
+    def __init__(self, n: int, seed: int, num_classes: int = 10, transform=None):
+        # The class patterns are the same for every split; only the samples depend on `seed`.
+        patterns = np.random.default_rng(1234).uniform(40, 215, size=(num_classes, 4, 4, 3))
+        patterns = patterns.repeat(8, axis=1).repeat(8, axis=2)  # 4x4 blocks -> 32x32 image
+
+        rng = np.random.default_rng(seed)
+        labels = rng.integers(0, num_classes, size=n)
+        noise = rng.normal(0, 30, size=(n, 32, 32, 3))
+        self.data = np.clip(patterns[labels] + noise, 0, 255).astype(np.uint8)
+        self.targets = labels.tolist()
+        self.transform = transform
+
+    def __len__(self) -> int:
+        return len(self.targets)
+
+    def __getitem__(self, i: int):
+        img = Image.fromarray(self.data[i])
+        if self.transform is not None:
+            img = self.transform(img)
+        return img, self.targets[i]
