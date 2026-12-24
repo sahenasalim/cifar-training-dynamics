@@ -53,6 +53,7 @@ class OptimConfig:
 class TrainConfig:
     epochs: int = 30
     device: str = "auto"  # auto, cuda or cpu
+    limit_train_batches: int = 0
 
 
 @dataclass
