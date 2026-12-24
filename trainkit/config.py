@@ -38,6 +38,8 @@ class ModelConfig:
     name: str = "resnet18"  # which model to build
     num_classes: int = 10
     width: int = 64
+    init: str = "kaiming"
+    zero_init_residual: bool = False
 
 
 @dataclass

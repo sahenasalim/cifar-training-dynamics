@@ -1,4 +1,4 @@
-"""Models for 32x32 images: a CIFAR-style ResNet-18."""
+"""Models for 32x32 images: a CIFAR-style ResNet-18 with configurable initialization."""
 
 from __future__ import annotations
 
@@ -64,7 +64,49 @@ def resnet18(num_classes: int = 10, width: int = 64) -> ResNet:
     return ResNet((2, 2, 2, 2), num_classes=num_classes, width=width)
 
 
+INIT_SCHEMES = ("kaiming", "xavier", "pytorch")
+
+
+@torch.no_grad()
+def init_weights(model: ResNet, scheme: str = "kaiming", zero_init_residual: bool = False) -> None:
+    """Re-initialize the weights of a ResNet.
+
+    kaiming: scaled for ReLU, so activations keep roughly the same size through the layers.
+    xavier:  derived for tanh/linear layers; slightly too small for ReLU networks.
+    pytorch: keep PyTorch's default initialization (a baseline to compare against).
+
+    For kaiming and xavier, the classifier head starts near zero, so every class gets
+    about the same score and the loss at step 0 is close to ln(num_classes).
+
+    zero_init_residual sets the last BatchNorm scale in every block to zero, so each
+    block starts as the identity and the network starts out effectively shallow.
+    """
+    if scheme not in INIT_SCHEMES:
+        raise ValueError(f"init must be one of {INIT_SCHEMES}, got {scheme!r}")
+
+    if scheme != "pytorch":
+        for m in model.modules():
+            if isinstance(m, nn.Conv2d):
+                if scheme == "kaiming":
+                    nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
+                else:
+                    nn.init.xavier_uniform_(m.weight)
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.ones_(m.weight)
+                nn.init.zeros_(m.bias)
+        nn.init.normal_(model.head.weight, std=0.01)
+        nn.init.zeros_(model.head.bias)
+
+    if zero_init_residual:
+        for m in model.modules():
+            if isinstance(m, BasicBlock):
+                nn.init.zeros_(m.bn2.weight)
+
+
 def build_model(cfg: ModelConfig) -> nn.Module:
     if cfg.name == "resnet18":
-        return resnet18(cfg.num_classes, cfg.width)
-    raise ValueError(f"unknown model {cfg.name!r}")
+        model = resnet18(cfg.num_classes, cfg.width)
+    else:
+        raise ValueError(f"unknown model {cfg.name!r}")
+    init_weights(model, cfg.init, cfg.zero_init_residual)
+    return model
