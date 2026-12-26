@@ -53,6 +53,7 @@ class OptimConfig:
     eps: float = 1e-8  # Adam/AdamW only
     weight_decay: float = 5e-4
     decay_norm_and_bias: bool = False
+    grad_clip: float = 0.0
 
 
 @dataclass
@@ -69,6 +70,8 @@ class TrainConfig:
     epochs: int = 30
     device: str = "auto"  # auto, cuda or cpu
     limit_train_batches: int = 0
+    precision: str = "auto"  # auto, fp32, bf16 or fp16 (auto: bf16 if supported, else fp16; fp32 on CPU)
+    grad_accum_steps: int = 1  # micro-batches per optimizer step (effective batch = batch_size x this)
 
 
 @dataclass
