@@ -56,6 +56,15 @@ class OptimConfig:
 
 
 @dataclass
+class ScheduleConfig:
+    name: str = "cosine"  # constant, step, linear or cosine
+    warmup_epochs: float = 0.0
+    min_lr_ratio: float = 0.0  # linear and cosine end at lr * min_lr_ratio
+    milestones: list[float] = field(default_factory=lambda: [0.5, 0.75])  # step: fractions of training
+    gamma: float = 0.1  # step: lr is multiplied by this at each milestone
+
+
+@dataclass
 class TrainConfig:
     epochs: int = 30
     device: str = "auto"  # auto, cuda or cpu
@@ -70,6 +79,7 @@ class Config:
     data: DataConfig = field(default_factory=DataConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     optim: OptimConfig = field(default_factory=OptimConfig)
+    schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
 
 
