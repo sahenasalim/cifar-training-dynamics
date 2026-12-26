@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import random
-
 import warnings
+
 import numpy as np
 import torch
 
@@ -39,6 +39,7 @@ def resolve_device(name: str = "auto") -> torch.device:
 
 def count_parameters(model: torch.nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
 
 def resolve_precision(precision: str, device: torch.device) -> str:
     """Pick fp32, bf16 or fp16 for this device.
