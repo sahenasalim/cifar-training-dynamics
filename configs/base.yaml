@@ -5,9 +5,14 @@ data:
   batch_size: 128
 
 optim:
+  name: sgd
   lr: 0.1
   momentum: 0.9
   weight_decay: 5.0e-4
+
+schedule:
+  name: cosine
+  warmup_epochs: 1
 
 train:
   epochs: 30
