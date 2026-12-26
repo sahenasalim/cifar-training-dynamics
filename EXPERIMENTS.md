@@ -56,3 +56,32 @@ raise accuracy, since Phase 4 underfit with a fixed lr of 0.1.
 **Decision:** keep run B's recipe (cosine + 1-epoch warmup + no decay on norms/biases)
 as the baseline for the ablations. It's standard practice and does no harm here.
 Future comparisons use 3 seeds.
+
+---
+
+## 2026-12-26 — Phase 6: bf16 mixed precision
+
+**Commit:** `21b9ba2` (branch `feat/amp`)
+**Hardware:** NVIDIA L4 (Colab Pro)
+**Setup:** Phase 5 run B recipe (cosine + 1-epoch warmup + no decay on norms/biases),
+seed 0, now with `precision: auto` (bf16 on the L4).
+
+| | fp32 (Phase 5 run B) | bf16 |
+|---|---|---|
+| Seconds per epoch | 17.1 | **9.5** |
+| Total time (30 epochs) | ~8.6 min | **~4.8 min** |
+| Final val accuracy | 93.44% | 93.18% |
+
+**Expected:** a large speed-up from 16-bit matrix maths, with no accuracy cost, since
+bf16 keeps fp32's exponent range and needs no loss scaling.
+
+**Observations**
+- 1.8x faster per epoch. The GPU, not data loading, was the bottleneck.
+- The 0.26-point accuracy gap is within the variation expected between seeds (bf16
+  rounding changes the training path slightly); the curves match epoch by epoch.
+- The gradient norm stays between about 1 and 1.6 for the whole run, with no spikes:
+  this model doesn't need gradient clipping, so it stays off by default.
+- A 50-step fp16 run exercised the GradScaler path end to end, with no skipped steps.
+
+**Decision:** use bf16 for all further runs. About 4.8 min per 30-epoch run sets the
+budget for the sweeps.

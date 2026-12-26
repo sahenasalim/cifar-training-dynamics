@@ -1,3 +1,7 @@
+import cifar
+import trainkit
+
+
 def test_packages_import():
-    import cifar  # noqa: F401
-    import trainkit  # noqa: F401
+    assert cifar.__name__ == "cifar"
+    assert trainkit.__name__ == "trainkit"
