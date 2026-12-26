@@ -44,9 +44,15 @@ class ModelConfig:
 
 @dataclass
 class OptimConfig:
+    name: str = "sgd"  # sgd, adamw, or adam_l2
     lr: float = 0.1
-    momentum: float = 0.9
+    momentum: float = 0.9  # SGD only
+    nesterov: bool = False  # SGD only
+    beta1: float = 0.9  # Adam/AdamW only
+    beta2: float = 0.999  # Adam/AdamW only
+    eps: float = 1e-8  # Adam/AdamW only
     weight_decay: float = 5e-4
+    decay_norm_and_bias: bool = False
 
 
 @dataclass
