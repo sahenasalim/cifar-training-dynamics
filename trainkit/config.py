@@ -44,9 +44,24 @@ class ModelConfig:
 
 @dataclass
 class OptimConfig:
+    name: str = "sgd"  # sgd, adamw, or adam_l2
     lr: float = 0.1
-    momentum: float = 0.9
+    momentum: float = 0.9  # SGD only
+    nesterov: bool = False  # SGD only
+    beta1: float = 0.9  # Adam/AdamW only
+    beta2: float = 0.999  # Adam/AdamW only
+    eps: float = 1e-8  # Adam/AdamW only
     weight_decay: float = 5e-4
+    decay_norm_and_bias: bool = False
+
+
+@dataclass
+class ScheduleConfig:
+    name: str = "cosine"  # constant, step, linear or cosine
+    warmup_epochs: float = 0.0
+    min_lr_ratio: float = 0.0  # linear and cosine end at lr * min_lr_ratio
+    milestones: list[float] = field(default_factory=lambda: [0.5, 0.75])  # step: fractions of training
+    gamma: float = 0.1  # step: lr is multiplied by this at each milestone
 
 
 @dataclass
@@ -64,6 +79,7 @@ class Config:
     data: DataConfig = field(default_factory=DataConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     optim: OptimConfig = field(default_factory=OptimConfig)
+    schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
 
 

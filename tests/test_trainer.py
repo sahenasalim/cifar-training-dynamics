@@ -1,5 +1,6 @@
 import json
 
+import pytest
 import torch
 
 from cifar.task import CifarTask
@@ -77,3 +78,24 @@ def test_limit_train_batches(tmp_path):
     trainer.task.training_step = counting_step
     trainer.fit()
     assert calls == 2
+
+
+def test_learning_rate_follows_the_schedule(tmp_path):
+    cfg = small_config(tmp_path, epochs=3)
+    cfg.schedule.name = "cosine"
+    cfg.schedule.warmup_epochs = 1
+    trainer = Trainer(cfg, CifarTask(cfg), CPU)
+    trainer.fit()
+    rows = [json.loads(line) for line in (trainer.run_dir / "metrics.jsonl").read_text().splitlines()]
+    lrs = [r["lr"] for r in rows]
+    assert lrs[0] == pytest.approx(cfg.optim.lr, rel=0.05)  # end of the warmup epoch: full rate
+    assert lrs[1] < lrs[0]  # then it decays
+    assert lrs[2] == pytest.approx(0.0, abs=1e-6)  # and reaches zero at the end
+
+
+def test_constant_schedule_keeps_the_learning_rate(tmp_path):
+    cfg = small_config(tmp_path, epochs=2)
+    cfg.schedule.name = "constant"
+    trainer = Trainer(cfg, CifarTask(cfg), CPU)
+    trainer.fit()
+    assert trainer.optimizer.param_groups[0]["lr"] == cfg.optim.lr

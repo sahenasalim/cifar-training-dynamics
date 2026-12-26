@@ -1,9 +1,9 @@
 """A minimal, generic training loop.
 
-Later phases add learning-rate schedules, mixed precision, checkpointing and
-richer logging. This first version is deliberately plain: fp32, a fixed learning
-rate, one evaluation on the validation set per epoch, and metrics written to a
-local JSONL file.
+Later phases add mixed precision, checkpointing and richer logging. For now:
+fp32, an optimizer and a learning-rate schedule chosen by the config (the schedule
+is stepped after every optimizer step), one evaluation on the validation set per
+epoch, and metrics written to a local JSONL file.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from pathlib import Path
 import torch
 
 from trainkit.config import Config, save_config
+from trainkit.optim import build_optimizer, build_scheduler
 from trainkit.task import Task
 from trainkit.utils import count_parameters, epoch_seed, seed_everything
 
@@ -31,14 +32,13 @@ class Trainer:
         # Seed before building the model, so the initial weights depend only on cfg.seed.
         seed_everything(cfg.seed)
         self.model = task.build_model().to(device)
-        self.optimizer = torch.optim.SGD(
-            self.model.parameters(),
-            lr=cfg.optim.lr,
-            momentum=cfg.optim.momentum,
-            weight_decay=cfg.optim.weight_decay,
-        )
+        self.optimizer = build_optimizer(self.model, cfg.optim)
         self.train_dl = task.train_loader()
         self.val_dl = task.val_loader()
+
+        limit = cfg.train.limit_train_batches
+        self.steps_per_epoch = min(len(self.train_dl), limit) if limit else len(self.train_dl)
+        self.scheduler = build_scheduler(self.optimizer, cfg.schedule, self.steps_per_epoch, cfg.train.epochs)
         save_config(cfg, self.run_dir / "config.yaml")
 
     def train_epoch(self) -> dict[str, float]:
@@ -53,6 +53,7 @@ class Trainer:
             self.optimizer.zero_grad(set_to_none=True)
             loss.backward()
             self.optimizer.step()
+            self.scheduler.step()  # once per optimizer step, so warmup and decay are smooth
 
             n = metrics.pop("n")
             totals["loss"] += loss.item() * n
@@ -86,6 +87,7 @@ class Trainer:
                 "epoch": epoch + 1,
                 **{f"train/{k}": v for k, v in train.items()},
                 **{f"val/{k}": v for k, v in val.items()},
+                "lr": self.optimizer.param_groups[0]["lr"],  # learning rate at the end of the epoch
                 "epoch_time_sec": time.time() - t0,
             }
             history.append(row)
@@ -95,7 +97,7 @@ class Trainer:
                 f"epoch {row['epoch']:3d}/{self.cfg.train.epochs} | "
                 f"train loss {row['train/loss']:.4f} acc {row['train/acc']:.4f} | "
                 f"val loss {row['val/loss']:.4f} acc {row['val/acc']:.4f} | "
-                f"{row['epoch_time_sec']:.1f}s"
+                f"lr {row['lr']:.5f} | {row['epoch_time_sec']:.1f}s"
             )
 
         summary = {
