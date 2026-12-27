@@ -7,11 +7,15 @@ from torch import nn
 from torch.nn import functional as F
 
 from cifar.data import CifarData
+from cifar.metrics import expected_calibration_error
 from cifar.models import build_model
 from trainkit.config import Config
 
 
 class CifarTask:
+    monitor = "acc"  # the validation metric that picks the best checkpoint
+    monitor_mode = "max"  # higher is better
+
     def __init__(self, cfg: Config, pin_memory: bool = False):
         self.cfg = cfg
         self.data = CifarData(cfg.data, pin_memory=pin_memory)
@@ -41,11 +45,19 @@ class CifarTask:
 
     @torch.no_grad()
     def evaluate(self, model: nn.Module, loader, device: torch.device) -> dict[str, float]:
-        total_loss, correct, n = 0.0, 0, 0
+        total_loss, n = 0.0, 0
+        confidences, hits = [], []
         for x, y in loader:
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
-            logits = model(x)
+            logits = model(x).float()
             total_loss += F.cross_entropy(logits, y, reduction="sum").item()
-            correct += (logits.argmax(dim=1) == y).sum().item()
+            confidence, prediction = logits.softmax(dim=1).max(dim=1)
+            confidences.append(confidence)
+            hits.append(prediction == y)
             n += y.numel()
-        return {"loss": total_loss / n, "acc": correct / n}
+        confidences, hits = torch.cat(confidences), torch.cat(hits)
+        return {
+            "loss": total_loss / n,
+            "acc": hits.float().mean().item(),
+            "ece": expected_calibration_error(confidences, hits),
+        }
