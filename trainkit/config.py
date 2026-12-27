@@ -72,6 +72,7 @@ class TrainConfig:
     limit_train_batches: int = 0
     precision: str = "auto"  # auto, fp32, bf16 or fp16 (auto: bf16 if supported, else fp16; fp32 on CPU)
     grad_accum_steps: int = 1  # micro-batches per optimizer step (effective batch = batch_size x this)
+    keep_checkpoint: bool = False  # keep last.pt after the run finishes (sweeps delete it to save space)
 
 
 @dataclass
