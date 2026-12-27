@@ -6,13 +6,18 @@ What it handles so experiment code doesn't have to:
   * gradient accumulation and gradient clipping
   * one validation pass per epoch, with metrics written to a local JSONL file
   * a checkpoint after every epoch, and automatic resume from it
+  * best-checkpoint selection on validation, and a single test evaluation at the end
+  * divergence detection: a run whose loss becomes NaN/inf stops cleanly and is
+    recorded as diverged, because a diverged run is a result, not a crash
 
 Resuming is exact: training N epochs in one go, or stopping after k and resuming,
 gives bit-identical weights on the same hardware. Every epoch reseeds the random
 generators from (seed, epoch), so a resumed epoch sees the same shuffling and
 augmentation it would have seen without the interruption.
 
-Later phases add W&B logging and final test evaluation.
+The test set is used exactly once per run, after training, on the checkpoint that
+scored best on validation. Every choice (the best epoch, and later the best learning
+rate) is made on validation data, so the test score stays an unbiased estimate.
 """
 
 from __future__ import annotations
@@ -39,7 +44,7 @@ from trainkit.utils import (
     seed_everything,
 )
 
-RUN_FILES = ("last.pt", "metrics.jsonl", "summary.json")
+RUN_FILES = ("last.pt", "best.pt", "metrics.jsonl", "summary.json")
 
 
 class Trainer:
@@ -70,7 +75,14 @@ class Trainer:
             raise ValueError("an epoch has fewer batches than grad_accum_steps")
         self.scheduler = build_scheduler(self.optimizer, cfg.schedule, self.steps_per_epoch, cfg.train.epochs)
 
+        # The validation metric that picks the best checkpoint (loss, lower is better, by default).
+        self.monitor = getattr(task, "monitor", "loss")
+        self.monitor_mode = getattr(task, "monitor_mode", "min")
+        self.best_metric: float | None = None
+        self.best_epoch: int | None = None
+
         self.ckpt_path = self.run_dir / "last.pt"
+        self.best_path = self.run_dir / "best.pt"
         self.log_path = self.run_dir / "metrics.jsonl"
         self.summary_path = self.run_dir / "summary.json"
         self.start_epoch = 0
@@ -95,6 +107,8 @@ class Trainer:
                 "scaler": self.scaler.state_dict() if self.scaler else None,
                 "epochs_done": epochs_done,
                 "train_time": self.train_time,
+                "best_metric": self.best_metric,
+                "best_epoch": self.best_epoch,
                 "config": dataclasses.asdict(self.cfg),
             },
         )
@@ -113,10 +127,17 @@ class Trainer:
             self.scaler.load_state_dict(state["scaler"])
         self.start_epoch = state["epochs_done"]
         self.train_time = state["train_time"]
+        self.best_metric = state["best_metric"]
+        self.best_epoch = state["best_epoch"]
         # Drop log rows written after the checkpoint (an epoch that was cut short).
         rows = [r for r in _read_jsonl(self.log_path) if r["epoch"] <= self.start_epoch]
         self.log_path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         print(f"resumed from {self.ckpt_path} after epoch {self.start_epoch}")
+
+    def _is_better(self, value: float) -> bool:
+        if self.best_metric is None:
+            return True
+        return value > self.best_metric if self.monitor_mode == "max" else value < self.best_metric
 
     def autocast(self):
         """Run the forward pass in bf16/fp16 where it is safe; a no-op in fp32."""
@@ -195,6 +216,7 @@ class Trainer:
             print(f"{self.run_dir} has already finished; pass --fresh to train it again")
             return json.loads(self.summary_path.read_text())
 
+        diverged_at = None
         for epoch in range(self.start_epoch, self.cfg.train.epochs):
             seed = epoch_seed(self.cfg.seed, epoch)
             seed_everything(seed)
@@ -202,6 +224,10 @@ class Trainer:
 
             t0 = time.time()
             train = self.train_epoch()
+            if not math.isfinite(train["loss"]):
+                diverged_at = epoch + 1
+                print(f"training diverged in epoch {diverged_at} (loss {train['loss']}); stopping this run")
+                break
             val = self.evaluate(self.val_dl)
             row = {
                 "epoch": epoch + 1,
@@ -214,23 +240,43 @@ class Trainer:
                 f.write(json.dumps(row) + "\n")
             print(self._format_row(row))
             self.train_time += time.time() - t0
-            self._save_checkpoint(epoch + 1)
 
+            if self._is_better(val[self.monitor]):
+                self.best_metric, self.best_epoch = val[self.monitor], epoch + 1
+                save_checkpoint(self.best_path, {"model": self.model.state_dict(), "epoch": epoch + 1})
+            self._save_checkpoint(epoch + 1)  # after best.pt, so a resume never loses a best epoch
+
+        return self._finish(diverged_at)
+
+    def _finish(self, diverged_at: int | None) -> dict:
         history = _read_jsonl(self.log_path)
         summary = {
             "name": self.cfg.name,
             "seed": self.cfg.seed,
-            "final_val/acc": history[-1]["val/acc"],
-            "final_val/loss": history[-1]["val/loss"],
+            "diverged": diverged_at is not None,
+            "diverged_at_epoch": diverged_at,
+            "epochs_completed": len(history),
             "train_time_sec": self.train_time,
             "n_params": count_parameters(self.model),
             "device": str(self.device),
             "precision": self.precision,
         }
+        if history:
+            summary.update({f"final_{k}": v for k, v in history[-1].items() if k.startswith("val/")})
+        if diverged_at is None and self.best_path.exists():
+            best = history[self.best_epoch - 1]
+            summary["best_epoch"] = self.best_epoch
+            summary.update({f"best_{k}": v for k, v in best.items() if k.startswith("val/")})
+            # The one and only use of the test set: the checkpoint chosen on validation.
+            self.model.load_state_dict(load_checkpoint(self.best_path, self.device)["model"])
+            summary.update({f"test/{k}": v for k, v in self.evaluate(self.task.test_loader()).items()})
+
         with open(self.summary_path, "w") as f:
             json.dump(summary, f, indent=2)
         if not self.cfg.train.keep_checkpoint:
-            self.ckpt_path.unlink()  # the run is complete, so the resume point is no longer needed
+            # The run is complete, so the resume point and the best weights are no longer needed.
+            self.ckpt_path.unlink(missing_ok=True)
+            self.best_path.unlink(missing_ok=True)
         return summary
 
 
