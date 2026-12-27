@@ -31,5 +31,6 @@ def test_evaluate_covers_the_whole_loader():
     task = make_task()
     model = task.build_model().eval()
     metrics = task.evaluate(model, task.val_loader(), CPU)
-    assert set(metrics) == {"loss", "acc"}
+    assert set(metrics) == {"loss", "acc", "ece"}
     assert 0.0 <= metrics["acc"] <= 1.0 and metrics["loss"] > 0
+    assert 0.0 <= metrics["ece"] <= 1.0

@@ -16,6 +16,11 @@ from torch.utils.data import DataLoader
 
 
 class Task(Protocol):
+    # The validation metric that selects the best checkpoint, and whether higher or lower
+    # is better. A Task without these is monitored on its loss (lower is better).
+    monitor: str
+    monitor_mode: str  # "max" or "min"
+
     def build_model(self) -> nn.Module: ...
 
     def train_loader(self) -> DataLoader: ...
