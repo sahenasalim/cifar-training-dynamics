@@ -5,13 +5,20 @@ What it handles so experiment code doesn't have to:
   * mixed precision: bf16, or fp16 with dynamic loss scaling
   * gradient accumulation and gradient clipping
   * one validation pass per epoch, with metrics written to a local JSONL file
+  * a checkpoint after every epoch, and automatic resume from it
 
-Later phases add checkpointing, W&B logging and final test evaluation.
+Resuming is exact: training N epochs in one go, or stopping after k and resuming,
+gives bit-identical weights on the same hardware. Every epoch reseeds the random
+generators from (seed, epoch), so a resumed epoch sees the same shuffling and
+augmentation it would have seen without the interruption.
+
+Later phases add W&B logging and final test evaluation.
 """
 
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import math
 import time
@@ -20,6 +27,7 @@ from pathlib import Path
 
 import torch
 
+from trainkit.checkpoint import load_checkpoint, save_checkpoint
 from trainkit.config import Config, save_config
 from trainkit.optim import build_optimizer, build_scheduler
 from trainkit.task import Task
@@ -31,9 +39,11 @@ from trainkit.utils import (
     seed_everything,
 )
 
+RUN_FILES = ("last.pt", "metrics.jsonl", "summary.json")
+
 
 class Trainer:
-    def __init__(self, cfg: Config, task: Task, device: torch.device):
+    def __init__(self, cfg: Config, task: Task, device: torch.device, resume: bool = True):
         self.cfg = cfg
         self.task = task
         self.device = device
@@ -59,7 +69,54 @@ class Trainer:
         if self.steps_per_epoch == 0:
             raise ValueError("an epoch has fewer batches than grad_accum_steps")
         self.scheduler = build_scheduler(self.optimizer, cfg.schedule, self.steps_per_epoch, cfg.train.epochs)
+
+        self.ckpt_path = self.run_dir / "last.pt"
+        self.log_path = self.run_dir / "metrics.jsonl"
+        self.summary_path = self.run_dir / "summary.json"
+        self.start_epoch = 0
+        self.train_time = 0.0
+        self.finished = resume and self.summary_path.exists()
+        if self.finished:
+            return  # nothing to do; fit() returns the saved summary
+        if resume and self.ckpt_path.exists():
+            self._load_checkpoint()
+        else:
+            for name in RUN_FILES:  # a fresh run: remove anything left from an earlier one
+                (self.run_dir / name).unlink(missing_ok=True)
         save_config(cfg, self.run_dir / "config.yaml")
+
+    def _save_checkpoint(self, epochs_done: int) -> None:
+        save_checkpoint(
+            self.ckpt_path,
+            {
+                "model": self.model.state_dict(),
+                "optimizer": self.optimizer.state_dict(),
+                "scheduler": self.scheduler.state_dict(),
+                "scaler": self.scaler.state_dict() if self.scaler else None,
+                "epochs_done": epochs_done,
+                "train_time": self.train_time,
+                "config": dataclasses.asdict(self.cfg),
+            },
+        )
+
+    def _load_checkpoint(self) -> None:
+        state = load_checkpoint(self.ckpt_path, self.device)
+        if state["config"] != dataclasses.asdict(self.cfg):
+            raise ValueError(
+                f"the config differs from the one {self.ckpt_path} was trained with; "
+                "rerun with the original settings to resume, or start over with --fresh"
+            )
+        self.model.load_state_dict(state["model"])
+        self.optimizer.load_state_dict(state["optimizer"])
+        self.scheduler.load_state_dict(state["scheduler"])
+        if self.scaler is not None:
+            self.scaler.load_state_dict(state["scaler"])
+        self.start_epoch = state["epochs_done"]
+        self.train_time = state["train_time"]
+        # Drop log rows written after the checkpoint (an epoch that was cut short).
+        rows = [r for r in _read_jsonl(self.log_path) if r["epoch"] <= self.start_epoch]
+        self.log_path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        print(f"resumed from {self.ckpt_path} after epoch {self.start_epoch}")
 
     def autocast(self):
         """Run the forward pass in bf16/fp16 where it is safe; a no-op in fp32."""
@@ -134,12 +191,11 @@ class Trainer:
         )
 
     def fit(self) -> dict:
-        history = []
-        start = time.time()
-        log_path = self.run_dir / "metrics.jsonl"
-        log_path.unlink(missing_ok=True)
+        if self.finished:
+            print(f"{self.run_dir} has already finished; pass --fresh to train it again")
+            return json.loads(self.summary_path.read_text())
 
-        for epoch in range(self.cfg.train.epochs):
+        for epoch in range(self.start_epoch, self.cfg.train.epochs):
             seed = epoch_seed(self.cfg.seed, epoch)
             seed_everything(seed)
             self.task.set_epoch(seed)
@@ -154,21 +210,31 @@ class Trainer:
                 "lr": self.optimizer.param_groups[0]["lr"],  # learning rate at the end of the epoch
                 "epoch_time_sec": time.time() - t0,
             }
-            history.append(row)
-            with open(log_path, "a") as f:
+            with open(self.log_path, "a") as f:
                 f.write(json.dumps(row) + "\n")
             print(self._format_row(row))
+            self.train_time += time.time() - t0
+            self._save_checkpoint(epoch + 1)
 
+        history = _read_jsonl(self.log_path)
         summary = {
             "name": self.cfg.name,
             "seed": self.cfg.seed,
             "final_val/acc": history[-1]["val/acc"],
             "final_val/loss": history[-1]["val/loss"],
-            "train_time_sec": time.time() - start,
+            "train_time_sec": self.train_time,
             "n_params": count_parameters(self.model),
             "device": str(self.device),
             "precision": self.precision,
         }
-        with open(self.run_dir / "summary.json", "w") as f:
+        with open(self.summary_path, "w") as f:
             json.dump(summary, f, indent=2)
+        if not self.cfg.train.keep_checkpoint:
+            self.ckpt_path.unlink()  # the run is complete, so the resume point is no longer needed
         return summary
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
