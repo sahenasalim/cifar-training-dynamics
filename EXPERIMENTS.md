@@ -59,7 +59,7 @@ Future comparisons use 3 seeds.
 
 ---
 
-## 2026-12-26 — Phase 6: bf16 mixed precision
+## Phase 6: bf16 mixed precision
 
 **Commit:** `21b9ba2` (branch `feat/amp`)
 **Hardware:** NVIDIA L4 (Colab Pro)
@@ -85,3 +85,54 @@ bf16 keeps fp32's exponent range and needs no loss scaling.
 
 **Decision:** use bf16 for all further runs. About 4.8 min per 30-epoch run sets the
 budget for the sweeps.
+
+
+---
+
+## Phase 7: checkpointing and resume, verified on Colab
+
+**Branch:** `feat/checkpointing`
+**Hardware:** NVIDIA L4 (Colab Pro), bf16
+**Test:** a 6-epoch run (`resume_check`) stopped by hand during epoch 3, then the same
+command run again, then a third time.
+
+**Observations**
+- The second run resumed from the epoch-2 checkpoint on Google Drive and redid epoch 3
+  from the start. The learning rate after epoch 3 was 0.06545, exactly the cosine
+  schedule's value at that point, so the scheduler state was restored correctly.
+- The third run detected the finished run and skipped it.
+- The first resumed epoch took 228 s instead of about 10 s. Stopping a Colab cell with
+  the stop button did not fully kill the earlier training process, so two jobs shared
+  the GPU. After Runtime → Restart session, epochs were back to about 10 s.
+
+**Decision:** after stopping a run by hand on Colab, restart the session before the next
+run. A real disconnect doesn't have this problem, since the whole machine goes away.
+
+
+---
+
+## Phase 9: official baseline, 3 seeds
+
+**Commit:** `ff2ca1a` (branch `feat/evaluation`)
+**Hardware:** NVIDIA L4 (Colab Pro), bf16
+**Config:** `configs/base.yaml` — ResNet-18, SGD momentum 0.9, lr 0.1, weight decay 5e-4
+(not on norms/biases), cosine schedule with 1-epoch warmup, batch 128, standard
+augmentation, 30 epochs. Best epoch chosen on validation; test set evaluated once.
+
+| Seed | Best epoch | Best val acc | Test acc | Test ECE |
+|---|---|---|---|---|
+| 0 | 28 | 93.28% | 93.10% | 0.0341 |
+| 1 | 30 | 93.60% | 93.38% | 0.0347 |
+| 2 | 27 | 93.18% | 92.86% | 0.0382 |
+| **Mean ± std** | | **93.35 ± 0.22%** | **93.11 ± 0.26%** | **0.036 ± 0.002** |
+
+**Observations**
+- Seed-to-seed variation is about ±0.26 points of test accuracy. With 3 seeds per
+  setting, differences under about 0.5 points between settings are treated as
+  inconclusive in the ablations.
+- Validation accuracy tracks test accuracy closely (93.35% vs 93.11%), so the held-out
+  validation split is a reliable basis for choosing settings.
+- Seed 0 reproduces the Phase 6 bf16 run exactly, epoch by epoch, in a separate session:
+  same code, seed and GPU type give identical results.
+
+**This is the reference for all ablations.**
