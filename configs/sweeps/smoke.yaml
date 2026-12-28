@@ -1,0 +1,12 @@
+# A tiny sweep on synthetic data, to check the sweep machinery end to end.
+name: smoke
+configs: [configs/base.yaml]
+fixed:
+  data.dataset: synthetic
+  data.num_workers: 0
+  model.width: 8
+  train.epochs: 2
+  train.limit_train_batches: 4
+grid:
+  optim.lr: [0.05, 0.1]
+seeds: [0, 1]
