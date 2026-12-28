@@ -1,0 +1,14 @@
+# Ablation A (hypothesis H1): with Adam, L2 regularization ties the best learning rate to
+# the weight decay value; decoupled weight decay (AdamW) should break that link and give a
+# wider region of good settings. Each optimizer gets its own weight-decay range, because
+# the same number means very different strengths in the two methods.
+name: wd_vs_l2
+configs: [configs/base.yaml]
+grid:
+  - optim.name: [adamw]
+    optim.lr: [0.0003, 0.001, 0.003, 0.01]
+    optim.weight_decay: [0.01, 0.05, 0.25, 1.25]
+  - optim.name: [adam_l2]
+    optim.lr: [0.0003, 0.001, 0.003, 0.01]
+    optim.weight_decay: [0.00001, 0.0001, 0.001, 0.01]
+seeds: [0, 1, 2]

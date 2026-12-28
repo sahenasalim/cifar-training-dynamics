@@ -136,3 +136,24 @@ augmentation, 30 epochs. Best epoch chosen on validation; test set evaluated onc
   same code, seed and GPU type give identical results.
 
 **This is the reference for all ablations.**
+
+
+---
+
+## Ablation A plan: weight decay vs L2 with Adam (H1)
+
+**Written before running.** Sweep: `configs/sweeps/wd_vs_l2.yaml` — 4 learning rates ×
+4 weight decays for AdamW and for Adam + L2, 3 seeds each (96 runs), otherwise identical
+to the baseline (cosine + 1-epoch warmup, 30 epochs, bf16, standard augmentation).
+
+**How H1 will be judged:**
+1. Heatmaps of mean validation accuracy over learning rate × weight decay, per optimizer.
+2. Coupling: for each weight decay, the best learning rate. H1 predicts it shifts with
+   weight decay for Adam + L2 and stays roughly fixed for AdamW.
+3. Width: the number of settings within 0.5 points of each optimizer's best validation
+   accuracy (the noise threshold from the baseline). H1 predicts more for AdamW.
+4. Test accuracy, evaluated once, for each optimizer's best validation setting, compared
+   with the SGD baseline (93.11 ± 0.26%).
+
+H1 is supported if (2) and (3) both agree with it, not supported if neither does, and
+inconclusive if they disagree or the differences are within noise.
